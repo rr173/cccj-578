@@ -169,7 +169,7 @@ def decompress_stream_inner(header_info: common.CompressedHeaderInfo, stream: ty
 				
 				if debug:
 					print(f"\t-> {to_repeat!r} * {count}")
-				yield to_repeat * count
+				yield from common.iter_repeat(to_repeat, count)
 			elif kind == 0x04:
 				# A sequence of 16-bit signed integers, with each integer encoded as a difference relative to the previous integer. The first integer is stored explicitly.
 				

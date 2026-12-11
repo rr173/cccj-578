@@ -9,6 +9,32 @@ class DecompressError(Exception):
 	"""Raised when resource data decompression fails, because the data is invalid or the compression type is not supported."""
 
 
+# The maximum size of a single chunk yielded by the decompressors. Codes that produce
+# their output by repeating a short value (i. e. the "repeat" extended codes) can expand
+# to many megabytes. Yielding all of that data as a single bytes object would require a
+# correspondingly large temporary allocation, which is undesirable for callers that only
+# want to stream the decompressed data to a file. Splitting the output into bounded chunks
+# keeps the decompressors' memory usage low and independent of the decompressed size.
+MAX_OUTPUT_CHUNK_SIZE = 64 * 1024
+
+
+def iter_repeat(value: bytes, count: int) -> typing.Iterator[bytes]:
+	"""Yield ``value`` repeated ``count`` times, in bounded chunks.
+
+	This is equivalent to yielding ``value * count`` as a single chunk, but never allocates
+	more than roughly :data:`MAX_OUTPUT_CHUNK_SIZE` bytes at once.
+	"""
+
+	if count <= 0:
+		return
+
+	values_per_chunk = max(1, MAX_OUTPUT_CHUNK_SIZE // len(value))
+	while count > 0:
+		chunk_count = min(count, values_per_chunk)
+		yield value * chunk_count
+		count -= chunk_count
+
+
 # The signature of all compressed resource data, 0xa89f6572 in hex, or "®üer" in MacRoman.
 COMPRESSED_SIGNATURE = b"\xa8\x9fer"
 # The number of the "type 8" compression type. This type is used in the Finder, ResEdit, and some other system files.

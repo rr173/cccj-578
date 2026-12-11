@@ -29,10 +29,14 @@ __all__ = [
 	"ResourceFileAttrs",
 	"compress",
 	"open",
+	"recover",
+	"recovery",
 ]
 
 from .api import Resource, ResourceAttrs, ResourceFile, ResourceFileAttrs
 from . import compress
+from . import recovery
+from .recovery import recover
 
 # noinspection PyShadowingBuiltins
 open = ResourceFile.open

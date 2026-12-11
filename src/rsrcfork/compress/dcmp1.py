@@ -112,7 +112,7 @@ def decompress_stream_inner(header_info: common.CompressedHeaderInfo, stream: ty
 				
 				if debug:
 					print(f"\t-> {to_repeat!r} * {count}")
-				yield to_repeat * count
+				yield from common.iter_repeat(to_repeat, count)
 			else:
 				raise common.DecompressError(f"Unknown extended code: 0x{kind:>02x}")
 		elif byte == 0xff:

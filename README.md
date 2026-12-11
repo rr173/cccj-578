@@ -77,6 +77,44 @@ $ python3 -m pip install .
 <_io.BufferedReader name='/Users/Shared/Test.textClipping/..namedfork/rsrc'>
 ```
 
+### Recovering resource groups from several backups
+
+`rsrcfork.recover` builds a new resource file from one or more backup `.rsrc` files.
+The caller specifies named groups of resources (for example an image and its color table)
+that must come from the same backup, and the backups are tried in priority order.
+Each group is taken from the highest-priority backup that contains a complete, readable copy
+of all of the group's members; different groups may come from different backups.
+Groups that cannot be recovered from any backup are omitted, while all other groups are
+still written.
+
+```python-repl
+>>> import rsrcfork
+>>> result = rsrcfork.recover(
+...     ["Backup 1.rsrc", "Backup 2.rsrc"],
+...     {"image": [("PICT", 128), ("clut", 128)]},
+...     "Recovered.rsrc",
+... )
+>>> result
+<RecoveryResult output 'Recovered.rsrc', 1/1 groups recovered, 0 errors>
+>>> result.group("image").backup
+'Backup 1.rsrc'
+```
+
+The output file is a standard, uncompressed resource file that can be opened independently of
+all backups. Resource names and attributes are preserved (except for the compression flag,
+because the recovered data is stored uncompressed).
+
+If a compressed resource in a backup has a truncated header, truncated data, or a decompressed
+length that does not match the declared length, that group is not used from that backup.
+The failure is reported in the result (including the backup, group, resource type/ID, and a
+specific reason) and the next backup is tried. Decode errors remain in the result even when a
+later backup succeeds.
+
+```python-repl
+>>> result.errors[0]
+<RecoveryFailure backup 'Backup 1.rsrc' (index 0), group 'image', resource b'PICT' (128), compressed_header: truncated compressed resource header: resource contains only 10 bytes, but the header requires 18 bytes>
+```
+
 ### Command-line interface
 
 ```sh
@@ -128,6 +166,15 @@ see the ["resource forks" section of the mac_file_format_docs repo](https://gith
 
 * Added `open` and `open_raw` methods to `Resource` objects,
   for stream-based access to resource data.
+* Added `rsrcfork.recover`, an entry point for recovering groups of resources
+  from several backup `.rsrc` files with priority ordering.
+  Each group is taken from the highest-priority backup with a complete copy,
+  groups with no usable copy are omitted, and decode errors are reported
+  (with the backup, group, resource type/ID, and a specific reason)
+  even if a later backup is used successfully.
+* Decompression of the repeat codes used by `'dcmp'` (0) and `'dcmp'` (1)
+  now yields data in bounded chunks instead of one potentially huge allocation,
+  keeping memory usage low for large compressed resources.
 * Fixed reading of compressed resource headers with the header length field incorrectly set to 0
   (because real Mac OS apparently accepts this).
 
