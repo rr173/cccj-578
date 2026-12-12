@@ -6,7 +6,7 @@ import shutil
 import sys
 import typing
 
-from . import __version__, api, compress
+from . import __version__, api, compress, preview
 
 # The encoding to use when rendering bytes as text (in four-char codes, strings, hex dumps, etc.) or reading a quoted byte string (from the command line).
 _TEXT_ENCODING = "MacRoman"
@@ -689,6 +689,70 @@ def do_raw_decompress(ns: argparse.Namespace) -> typing.NoReturn:
 	sys.exit(0)
 
 
+def parse_preview_key(spec: str) -> preview.ResourceKey:
+	"""Parse a ``TYPE:ID`` preview key specification from the command line."""
+
+	if ":" not in spec:
+		raise preview.ResourceKeyError(
+			f"Invalid preview key {spec!r}: expected 'TYPE:ID' (four-byte type and signed integer ID), e.g. 'CODE:0'"
+		)
+	type_text, id_text = spec.rsplit(":", 1)
+	try:
+		resource_id = int(id_text, 0)
+	except ValueError:
+		raise preview.ResourceKeyError(f"Invalid resource ID {id_text!r} in preview key {spec!r}") from None
+	try:
+		return preview.ResourceKey(type_text, resource_id)
+	except preview.ResourceKeyError as e:
+		raise preview.ResourceKeyError(str(e)) from None
+
+
+def do_preview_prepare(ns: argparse.Namespace) -> typing.NoReturn:
+	keys = [parse_preview_key(spec) for spec in ns.key]
+	preparation = preview.prepare_preview(
+		ns.file,
+		keys,
+		artifact_path=ns.output,
+		checkpoint_interval=ns.interval,
+	)
+	print(f"Wrote preview artifact {ns.output!r} with {len(preparation.keys())} resource(s):")
+	for info in preparation.infos():
+		quoted_type = bytes_quote(info.key.type, "'")
+		if info.queryable:
+			print(f"  {quoted_type} ({info.key.id}): queryable "
+			      f"({info.kind_name}, {info.length} decoded bytes)")
+		else:
+			print(f"  {quoted_type} ({info.key.id}): NOT QUERYABLE - "
+			      f"{info.error_category_name}: {info.error_message}", file=sys.stderr)
+	sys.exit(0)
+
+
+def do_preview_read_range(ns: argparse.Namespace) -> typing.NoReturn:
+	key = parse_preview_key(ns.key)
+	end = ns.end
+	with preview.PreviewReader.open(ns.file, ns.artifact) as reader:
+		data = reader.read_range(key, ns.start, end)
+	if ns.format == "raw":
+		sys.stdout.buffer.write(data)
+	elif ns.format == "hex":
+		print(data.hex())
+	elif ns.format == "dump":
+		for line in hexdump(data):
+			print(line)
+	else:
+		raise AssertionError(f"Unhandled preview output format: {ns.format!r}")
+	sys.exit(0)
+
+
+def do_preview(ns: argparse.Namespace) -> typing.NoReturn:
+	if ns.preview_command == "prepare":
+		do_preview_prepare(ns)
+	elif ns.preview_command == "read-range":
+		do_preview_read_range(ns)
+	else:
+		raise AssertionError(f"Unhandled preview subcommand: {ns.preview_command!r}")
+
+
 def main() -> typing.NoReturn:
 	"""Main function of the CLI.
 	
@@ -848,6 +912,51 @@ handle resource compression).
 	ap_raw_decompress.add_argument("input_file", help="The file from which to read the compressed resource data, or - for stdin.")
 	ap_raw_decompress.add_argument("output_file", help="The file to which to write the decompressed resource data, or - for stdout.")
 	
+	ap_preview = make_subcommand_parser(
+		subs,
+		"preview",
+		help="Prepare preview artifacts and read decoded byte ranges.",
+		description="""
+Prepare a compact preview artifact for one or more 'dcmp' ID 0 compressed
+resources (and uncompressed resources), then use it together with the
+unchanged resource fork to read arbitrary zero-based half-open decoded byte
+ranges without decompressing the whole resource.
+
+The Python API in rsrcfork.preview is the primary interface; this CLI is a
+thin wrapper around it for scripting and manual checks.
+""",
+	)
+	preview_subs = ap_preview.add_subparsers(dest="preview_command", metavar="PREVIEW_SUBCOMMAND")
+
+	ap_preview_prepare = preview_subs.add_parser(
+		"prepare",
+		formatter_class=argparse.RawDescriptionHelpFormatter,
+		allow_abbrev=False,
+		help="Build a preview artifact for the given resource identifiers.",
+	)
+	ap_preview_prepare.add_argument("file", help="The .rsrc resource fork to prepare.")
+	ap_preview_prepare.add_argument("--key", action="append", required=True, metavar="TYPE:ID",
+	                                help="Resource identifier as a four-byte type and signed ID, e.g. 'CODE:0' or 'SIZE:-1'. May be repeated.")
+	ap_preview_prepare.add_argument("-o", "--output", required=True, metavar="ARTIFACT",
+	                                help="Path where the preview artifact is written.")
+	ap_preview_prepare.add_argument("--interval", type=int, default=preview.DEFAULT_CHECKPOINT_INTERVAL,
+	                                help="Decoded-output checkpoint spacing in bytes (default: %(default)s).")
+
+	ap_preview_read = preview_subs.add_parser(
+		"read-range",
+		formatter_class=argparse.RawDescriptionHelpFormatter,
+		allow_abbrev=False,
+		help="Read one decoded byte range from a prepared resource.",
+	)
+	ap_preview_read.add_argument("file", help="The original .rsrc resource fork (unchanged).")
+	ap_preview_read.add_argument("artifact", help="The preview artifact produced by 'preview prepare'.")
+	ap_preview_read.add_argument("--key", required=True, metavar="TYPE:ID",
+	                             help="Resource identifier as 'TYPE:ID', e.g. 'CODE:0'.")
+	ap_preview_read.add_argument("--start", type=int, default=0, help="Zero-based inclusive start offset (default: 0).")
+	ap_preview_read.add_argument("--end", type=int, default=None, help="Exclusive end offset (default: the full decoded length).")
+	ap_preview_read.add_argument("--format", choices=["raw", "hex", "dump"], default="raw",
+	                             help="Output format: raw bytes (default), hex string, or hex dump.")
+
 	ns = ap.parse_args()
 	
 	if ns.subcommand is None:
@@ -868,6 +977,8 @@ handle resource compression).
 		do_raw_compress_info(ns)
 	elif ns.subcommand == "raw-decompress":
 		do_raw_decompress(ns)
+	elif ns.subcommand == "preview":
+		do_preview(ns)
 	else:
 		raise AssertionError(f"Subcommand not handled: {ns.subcommand!r}")
 

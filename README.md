@@ -115,6 +115,68 @@ later backup succeeds.
 <RecoveryFailure backup 'Backup 1.rsrc' (index 0), group 'image', resource b'PICT' (128), compressed_header: truncated compressed resource header: resource contains only 10 bytes, but the header requires 18 bytes>
 ```
 
+### Preview preparation and byte-range reads
+
+`rsrcfork.preview` adds a two-stage workflow for previewing large compressed resources without
+decompressing the whole resource for every small range request.
+
+1. **Prepare** a compact *preview artifact* from an existing `.rsrc` file and the resource
+   identifiers to preview (four-byte type and signed ID). Preparation fully decodes each
+   requested `'dcmp'` ID 0 resource once to validate it and writes a sparse checkpoint index,
+   the stored-literal dictionary used by backreferences, and a per-resource status directory.
+   The artifact is typically only a few kilobytes even for multi-megabyte resources.
+2. **Query** arbitrary zero-based, half-open decoded byte ranges `[start, end)` from a new
+   Python process, passing the unchanged resource fork and the artifact as two seekable binary
+   streams (for example over a remote/object store). The reader binary-searches the checkpoint
+   nearest before the requested offset and re-decodes at most one checkpoint interval plus
+   the requested window, so a small point query transfers a bounded number of bytes from the
+   two streams regardless of the total decoded size.
+
+```python
+import rsrcfork
+from rsrcfork import preview
+
+# Preparation (local batch step); the artifact can be saved and distributed.
+prep = preview.prepare_preview(
+    "Finder.rsrc",
+    [(b"CODE", 0)],
+    artifact_path="finder-code0.preview.rsrc",
+)
+prep.status((b"CODE", 0))      # ResourcePreviewInfo(key=ResourceKey('CODE', 0), queryable=True, ...)
+
+# Later, in another process, with the two inputs as seekable binary streams:
+with open("Finder.rsrc", "rb") as rsrc_f, open("finder-code0.preview.rsrc", "rb") as prep_f:
+    reader = preview.PreviewReader(rsrc_f, prep_f)
+    last_32 = reader.read_range(b"CODE", 0, 17904 - 32, 17904)
+```
+
+The returned bytes are identical to slicing the complete correct decompression
+(`resource.data[start:end]`). Ranges may be split at any byte position. Out-of-range intervals
+and unknown identifiers raise `PreviewRangeError` / `PreviewResourceNotFoundError`.
+
+If preparation finds truncated compressed data, an illegal backreference, or a decompressed
+length mismatch, that resource is recorded as failed with its type/ID and a specific category
+and message. The failure is stored in the artifact: any later process opening it refuses
+**every** range of that resource (even ranges before the corruption), while other resources in
+the same artifact stay queryable, including after an error in the same process.
+
+The same workflow is available from the command line:
+
+```sh
+$ rsrcfork preview prepare Finder.rsrc --key CODE:0 -o finder-code0.preview.rsrc
+  'CODE' (0): queryable (dcmp0, 17904 decoded bytes)
+$ rsrcfork preview read-range Finder.rsrc finder-code0.preview.rsrc --key CODE:0 \
+    --start 17872 --end 17904 --format hex
+08ec3f3c00c2a9f008fa3f3c00c2a9f009083f3c00c2a9f009163f3c00c2a9f0
+```
+
+The repository includes `scripts/preview_acceptance.py`, which builds a small-directory
+resource fork with a ~6 MiB compressed / ~12 MiB decoded `'dcmp'` ID 0 resource (a multi-MiB
+varying-difference sequence followed by backreferences to earlier literals) and a
+tail-corrupted sibling, and verifies in fresh processes that every ≤ 4 KiB probe (including
+the middle/late sequence and the backreference boundary) matches the full decode and reads at
+most 256 KiB from the two counting streams, with an artifact under 8 MiB.
+
 ### Command-line interface
 
 ```sh
@@ -177,6 +239,15 @@ see the ["resource forks" section of the mac_file_format_docs repo](https://gith
   keeping memory usage low for large compressed resources.
 * Fixed reading of compressed resource headers with the header length field incorrectly set to 0
   (because real Mac OS apparently accepts this).
+* Added `rsrcfork.preview`, a preview preparation and byte-range reading interface for
+  `'dcmp'` ID 0 compressed resources (and uncompressed resources). Preparation validates each
+  requested resource once and writes a compact checkpoint/literal-dictionary artifact; a new
+  process can then read arbitrary zero-based half-open decoded ranges through two seekable
+  streams with bounded per-query transfer (checkpointed resume inside multi-megabyte
+  difference sequences and across backreference boundaries). Corrupt resources are recorded
+  with their type/ID and a specific error and remain refused by any later reader, while valid
+  siblings stay queryable. Added the `rsrcfork preview prepare` and
+  `rsrcfork preview read-range` CLI subcommands.
 
 ### Version 1.8.0
 

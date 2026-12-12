@@ -29,6 +29,26 @@ __all__ = [
 	"ResourceFileAttrs",
 	"compress",
 	"open",
+	"preview",
+	"prepare_preview",
+	"read_preview_range",
+	"open_preview",
+	"PreviewPreparation",
+	"PreviewReader",
+	"Preview",
+	"PreviewArtifact",
+	"PreviewIndex",
+	"PreviewIndexReader",
+	"PreviewRangeReader",
+	"RangeReader",
+	"ResourceKey",
+	"ResourcePreviewInfo",
+	"PreviewError",
+	"PreviewFormatError",
+	"ResourceKeyError",
+	"PreviewResourceNotFoundError",
+	"PreviewRangeError",
+	"ResourcePreviewError",
 	"recover",
 	"recovery",
 ]
@@ -37,6 +57,28 @@ from .api import Resource, ResourceAttrs, ResourceFile, ResourceFileAttrs
 from . import compress
 from . import recovery
 from .recovery import recover
+from . import preview
+from .preview import (
+	prepare_preview,
+	read_preview_range,
+	open_preview,
+	PreviewPreparation,
+	PreviewReader,
+	Preview,
+	PreviewArtifact,
+	PreviewIndex,
+	PreviewIndexReader,
+	PreviewRangeReader,
+	RangeReader,
+	ResourceKey,
+	ResourcePreviewInfo,
+	PreviewError,
+	PreviewFormatError,
+	ResourceKeyError,
+	PreviewResourceNotFoundError,
+	PreviewRangeError,
+	ResourcePreviewError,
+)
 
 # noinspection PyShadowingBuiltins
 open = ResourceFile.open
