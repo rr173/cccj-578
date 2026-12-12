@@ -177,6 +177,56 @@ tail-corrupted sibling, and verifies in fresh processes that every ≤ 4 KiB pro
 the middle/late sequence and the backreference boundary) matches the full decode and reads at
 most 256 KiB from the two counting streams, with an artifact under 8 MiB.
 
+### Revision workspaces
+
+`rsrcfork.workspace` adds a local, versioned editing workspace for resource files.
+A workspace is initialized from one valid (uncompressed) `.rsrc` file and then
+becomes self-contained: the source can be moved or deleted, and every later
+process only needs the workspace directory.
+
+```python
+import io
+import rsrcfork
+from rsrcfork import workspace
+
+ws = workspace.create_workspace("Archive.ws", "Archive.rsrc")
+# "Archive.rsrc" may now be moved away; reopen the workspace in any process:
+ws = workspace.open_workspace("Archive.ws")
+
+with ws.transaction() as txn:
+    txn.set((b"STR ", 128), b"new contents", name=b"Edited")
+    txn.add((b"STR ", 200), b"a new resource")
+    txn.delete((b"STR ", 130))
+# The transaction is committed atomically on exit; all other resources keep
+# their data, names and attributes. Readers never see a half-applied commit.
+
+ws.snapshot("before-cleanup")          # retain the current committed state
+ws.commit(set={(b"STR ", 128): b"later edit"})
+ws.export(open("current.rsrc", "wb"))  # a standard .rsrc, readable by any reader
+ws.export_snapshot("before-cleanup", open("old.rsrc", "wb"))
+
+ws = workspace.open_workspace("Archive.ws")   # e.g. in another process
+print(ws.list_snapshots())             # ["before-cleanup"]
+ws.release_snapshot("before-cleanup")
+ws.compact()                           # reclaim disk space
+```
+
+Resource values are uncompressed bytes plus an optional name and one-byte
+attribute set; resources are identified by a four-byte type and a signed 16-bit
+ID. Every legal transaction is checked against the resource file format's size
+limits before it is committed, so an accepted transaction can always be
+exported as a normal `.rsrc` file.
+
+Transactions from different processes are serialized by an exclusive lock and
+take effect in one well-defined order. Snapshots are named, survive reopening,
+and can be released when no longer needed. Exports fix the selected version
+when they start and stream from immutable, content-addressed data, releasing
+the writer lock immediately; a slow destination never blocks other processes'
+commits or compaction, and a lease protects the exported data until the export
+finishes. All persistent metadata is published by atomic file replacement, so a
+process killed mid-write leaves either the previous or the new committed state,
+never a corrupted one.
+
 ### Command-line interface
 
 ```sh
@@ -215,7 +265,8 @@ There doesn't seem to be an exact specification of this format,
 and most documentation on it is only available inside old manuals for MPW (Macintosh Programmer's Workshop) or similar development tools for old Mac systems.
 Some macOS text editors, such as BBEdit/TextWrangler and TextMate support syntax highlighting for `.r` files.
 
-Writing resource data is not supported at all.
+Writing resource data is not supported by `rsrcfork.open`/`ResourceFile`; use
+:mod:`rsrcfork.workspace` to edit resources in a versioned workspace and export them.
 
 ## Further info on resource files
 
@@ -239,6 +290,10 @@ see the ["resource forks" section of the mac_file_format_docs repo](https://gith
   keeping memory usage low for large compressed resources.
 * Fixed reading of compressed resource headers with the header length field incorrectly set to 0
   (because real Mac OS apparently accepts this).
+* Added `rsrcfork.workspace`, local revision workspaces with atomic multi-resource
+  transactions, named snapshots, standard `.rsrc` export to any seekable stream,
+  crash-safe persistence, safe concurrent use from multiple processes, and
+  space-reclaiming compaction.
 * Added `rsrcfork.preview`, a preview preparation and byte-range reading interface for
   `'dcmp'` ID 0 compressed resources (and uncompressed resources). Preparation validates each
   requested resource once and writes a compact checkpoint/literal-dictionary artifact; a new

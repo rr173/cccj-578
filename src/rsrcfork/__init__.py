@@ -51,6 +51,15 @@ __all__ = [
 	"ResourcePreviewError",
 	"recover",
 	"recovery",
+	"workspace",
+	"Workspace",
+	"RevisionWorkspace",
+	"create_workspace",
+	"create_workspace_from",
+	"open_workspace",
+	"init_workspace",
+	"initialize_workspace",
+	"is_workspace",
 ]
 
 from .api import Resource, ResourceAttrs, ResourceFile, ResourceFileAttrs
@@ -58,6 +67,7 @@ from . import compress
 from . import recovery
 from .recovery import recover
 from . import preview
+from . import workspace
 from .preview import (
 	prepare_preview,
 	read_preview_range,
@@ -79,6 +89,21 @@ from .preview import (
 	PreviewRangeError,
 	ResourcePreviewError,
 )
+
+from .workspace import (
+	Workspace,
+	RevisionWorkspace,
+	create_workspace,
+	init_workspace,
+	open_workspace,
+	initialize_workspace,
+	create,
+	open_workspace_directory,
+	is_workspace,
+)
+
+# A descriptive module-level alias for creating a workspace from a source file.
+create_workspace_from = create_workspace
 
 # noinspection PyShadowingBuiltins
 open = ResourceFile.open
